@@ -1,0 +1,1888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Words Live in Space — A Word2Vec Story</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg: #0f0e0d;
+  --bg-card: #1a1918;
+  --bg-card-hover: #222120;
+  --text: #e8e0d4;
+  --text-dim: #9a9080;
+  --text-faint: #5a5550;
+  --accent: #c8956c;
+  --accent2: #7ba68a;
+  --accent3: #8b7ec8;
+  --red: #c87070;
+  --blue: #6e99c8;
+  --green: #7ba68a;
+  --gold: #c8b06c;
+  --serif: 'Playfair Display', Georgia, serif;
+  --sans: 'Inter', -apple-system, sans-serif;
+  --mono: 'JetBrains Mono', 'Menlo', monospace;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-weight: 300;
+  line-height: 1.7;
+  overflow-x: hidden;
+}
+
+/* Film grain overlay */
+body::after {
+  content: '';
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  pointer-events: none; z-index: 9999;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  opacity: 0.4;
+}
+
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+
+/* ============ NAVIGATION ============ */
+nav {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+  padding: 1.2rem 2rem;
+  display: flex; justify-content: space-between; align-items: center;
+  background: linear-gradient(to bottom, rgba(15,14,13,0.95), transparent);
+  transition: all 0.4s;
+}
+nav.scrolled {
+  background: rgba(15,14,13,0.97);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(200,149,108,0.06);
+}
+.nav-logo {
+  font-family: var(--serif); font-size: 1.1rem; color: var(--accent);
+  letter-spacing: 0.02em;
+}
+.nav-links { display: flex; gap: 2rem; list-style: none; }
+.nav-links a {
+  color: var(--text-dim); text-decoration: none; font-size: 0.8rem;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  transition: color 0.3s; position: relative;
+}
+.nav-links a:hover { color: var(--text); }
+.nav-links a.active { color: var(--accent); }
+
+/* ============ HERO ============ */
+#hero {
+  position: relative; height: 100vh; display: flex; align-items: center;
+  justify-content: center; overflow: hidden;
+}
+#hero-canvas {
+  position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+}
+.hero-overlay {
+  position: relative; z-index: 2; text-align: center; pointer-events: none;
+}
+.hero-overlay h1 {
+  font-family: var(--serif); font-size: clamp(2.8rem, 7vw, 5.5rem);
+  font-weight: 400; line-height: 1.12; margin-bottom: 1.2rem;
+  background: linear-gradient(135deg, var(--text) 20%, var(--accent) 80%);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.hero-overlay h1 em { font-style: italic; }
+.hero-subtitle {
+  font-size: clamp(1rem, 2vw, 1.25rem); color: var(--text-dim);
+  font-weight: 300; max-width: 520px; margin: 0 auto 2.5rem;
+  letter-spacing: 0.01em;
+}
+.hero-legend {
+  display: flex; gap: 1.5rem; justify-content: center; flex-wrap: wrap;
+  margin-top: 1rem;
+}
+.hero-legend-item {
+  display: flex; align-items: center; gap: 0.4rem;
+  font-size: 0.75rem; color: var(--text-dim); letter-spacing: 0.05em;
+}
+.hero-legend-dot {
+  width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+}
+.scroll-hint {
+  position: absolute; bottom: 2.5rem; left: 50%; transform: translateX(-50%);
+  z-index: 2; color: var(--text-dim); font-size: 0.75rem;
+  letter-spacing: 0.2em; text-transform: uppercase;
+  animation: pulseHint 2.5s ease-in-out infinite;
+}
+.scroll-hint::after {
+  content: ''; display: block; width: 1px; height: 35px;
+  background: linear-gradient(to bottom, var(--text-dim), transparent);
+  margin: 0.6rem auto 0; opacity: 0.5;
+}
+@keyframes pulseHint { 0%,100% { opacity: 0.3; } 50% { opacity: 0.9; } }
+
+/* ============ SECTIONS ============ */
+section {
+  padding: 8rem 2rem; max-width: 1100px; margin: 0 auto;
+  position: relative;
+}
+.section-divider {
+  width: 40px; height: 1px; background: var(--accent); opacity: 0.4;
+  margin: 0 0 3rem 0;
+}
+.section-label {
+  font-size: 0.72rem; letter-spacing: 0.2em; text-transform: uppercase;
+  color: var(--accent); margin-bottom: 0.5rem; font-weight: 500;
+}
+.section-title {
+  font-family: var(--serif); font-size: clamp(1.9rem, 4vw, 2.8rem);
+  font-weight: 400; margin-bottom: 1rem; line-height: 1.2;
+}
+.section-subtitle {
+  color: var(--text-dim); font-size: 1.05rem; max-width: 600px;
+  margin-bottom: 3rem; line-height: 1.8;
+}
+
+/* ============ FADE-IN ============ */
+.fade-in {
+  opacity: 0; transform: translateY(30px);
+  transition: opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1), transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fade-in.visible { opacity: 1; transform: translateY(0); }
+.fade-in.delay-1 { transition-delay: 0.15s; }
+.fade-in.delay-2 { transition-delay: 0.3s; }
+.fade-in.delay-3 { transition-delay: 0.45s; }
+.fade-in.delay-4 { transition-delay: 0.6s; }
+
+/* ============ SCORE CARD TABLE ============ */
+.score-card {
+  background: var(--bg-card); border-radius: 12px;
+  border: 1px solid rgba(200,149,108,0.1);
+  overflow: hidden; margin: 2rem 0;
+}
+.score-card table {
+  width: 100%; border-collapse: collapse;
+  font-size: 0.88rem;
+}
+.score-card th {
+  text-align: left; padding: 1rem 1.2rem;
+  font-weight: 500; color: var(--text-dim);
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+  font-size: 0.78rem; letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.score-card th:not(:first-child) { text-align: center; }
+.score-card td {
+  padding: 0.8rem 1.2rem; border-bottom: 1px solid rgba(255,255,255,0.03);
+}
+.score-card td:not(:first-child) { text-align: center; font-family: var(--mono); font-size: 0.85rem; }
+.score-card tr:last-child td { border-bottom: none; }
+.score-card .word-cell { font-family: var(--serif); font-weight: 600; font-size: 1rem; }
+.score-high { color: var(--green); }
+.score-mid { color: var(--gold); }
+.score-low { color: var(--text-faint); }
+
+/* ============ VECTOR BARS (labeled properties) ============ */
+.vector-comparison {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 2rem; margin-top: 2rem;
+}
+.vector-card {
+  background: var(--bg-card); border-radius: 12px; padding: 2rem;
+  border: 1px solid rgba(200,149,108,0.08);
+  transition: border-color 0.3s, transform 0.3s;
+}
+.vector-card:hover {
+  border-color: rgba(200,149,108,0.2);
+  transform: translateY(-2px);
+}
+.vector-card h3 {
+  font-family: var(--serif); font-size: 1.5rem; margin-bottom: 0.15rem;
+}
+.vector-card .word-label {
+  color: var(--text-dim); font-size: 0.8rem; margin-bottom: 1.5rem;
+}
+.bar-row {
+  display: flex; align-items: center; gap: 0.8rem; margin-bottom: 0.6rem;
+}
+.bar-name {
+  font-size: 0.75rem; color: var(--text-dim); width: 70px; text-align: right;
+  white-space: nowrap;
+}
+.bar-track {
+  flex: 1; height: 10px; background: rgba(255,255,255,0.04);
+  border-radius: 5px; overflow: hidden; position: relative;
+}
+.bar-fill {
+  height: 100%; border-radius: 5px; width: 0%;
+  transition: width 1.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.bar-val {
+  font-family: var(--mono); font-size: 0.72rem; color: var(--text-dim);
+  width: 20px; text-align: left;
+}
+.bar-fill.warm { background: linear-gradient(90deg, var(--accent), var(--gold)); }
+.bar-fill.cool { background: linear-gradient(90deg, var(--blue), var(--accent3)); }
+.similarity-badge {
+  display: inline-block; margin-top: 1.2rem; padding: 0.35rem 1rem;
+  border-radius: 20px; font-size: 0.8rem; font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.similarity-badge.high { background: rgba(123,166,138,0.12); color: var(--green); }
+.similarity-badge.low { background: rgba(200,112,112,0.12); color: var(--red); }
+
+/* Raw vector display */
+.raw-vector {
+  background: var(--bg-card); border-radius: 10px; padding: 1.2rem 1.5rem;
+  margin: 2rem 0; border: 1px solid rgba(200,149,108,0.08);
+  font-family: var(--mono); font-size: 0.78rem; color: var(--text-dim);
+  line-height: 1.9; overflow-x: auto;
+}
+.raw-vector .label { color: var(--accent); font-weight: 500; }
+.raw-vector .num { color: var(--text-faint); }
+.raw-vector .num.pos { color: var(--green); }
+.raw-vector .num.neg { color: var(--red); }
+
+/* ============ INSIGHT BOX ============ */
+.insight-box {
+  background: linear-gradient(135deg, rgba(200,149,108,0.06), rgba(123,166,138,0.03));
+  border-left: 3px solid var(--accent);
+  padding: 1.5rem 2rem; border-radius: 0 10px 10px 0;
+  margin: 2.5rem 0; font-size: 0.95rem; line-height: 1.8;
+}
+.insight-box strong { color: var(--accent); }
+
+/* ============ SIMILARITY SECTION ============ */
+#similarity-scene-container {
+  width: 100%; height: 420px; border-radius: 12px; overflow: hidden;
+  background: var(--bg-card); border: 1px solid rgba(200,149,108,0.08);
+  position: relative;
+}
+.sim-overlay {
+  position: absolute; z-index: 5; pointer-events: none;
+  top: 0; left: 0; right: 0; bottom: 0;
+}
+.sim-score-display {
+  position: absolute; top: 1.5rem; right: 1.5rem; text-align: right;
+}
+.sim-score-number {
+  font-family: var(--mono); font-size: 2.8rem; font-weight: 600;
+  color: var(--gold); line-height: 1;
+  transition: color 0.4s;
+}
+.sim-score-number.low-score { color: var(--red); }
+.sim-score-label {
+  font-size: 0.72rem; color: var(--text-dim);
+  letter-spacing: 0.12em; text-transform: uppercase; margin-top: 0.3rem;
+}
+.sim-word-labels {
+  position: absolute; bottom: 1.5rem; left: 1.5rem;
+  display: flex; gap: 1rem;
+}
+.sim-word-tag {
+  padding: 0.3rem 0.9rem; border-radius: 6px; font-size: 0.88rem;
+  font-weight: 500; font-family: var(--serif);
+}
+.sim-word-tag.a { background: rgba(123,166,138,0.2); color: var(--green); }
+.sim-word-tag.b { background: rgba(110,153,200,0.2); color: var(--blue); }
+.sim-angle-label {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: var(--mono); font-size: 0.8rem; color: var(--gold);
+  opacity: 0.7;
+}
+
+.pair-buttons {
+  display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 1.5rem;
+}
+.pair-btn {
+  background: var(--bg-card); border: 1px solid rgba(200,149,108,0.12);
+  color: var(--text); padding: 0.55rem 1.1rem; border-radius: 8px;
+  cursor: pointer; font-family: var(--sans); font-size: 0.82rem;
+  transition: all 0.3s; display: flex; align-items: center; gap: 0.5rem;
+}
+.pair-btn:hover { border-color: var(--accent); background: var(--bg-card-hover); }
+.pair-btn.active {
+  border-color: var(--accent); background: rgba(200,149,108,0.08);
+  color: var(--accent);
+}
+.pair-btn .score-preview {
+  font-family: var(--mono); font-size: 0.72rem; color: var(--text-faint);
+}
+
+/* ============ WORD MATH ============ */
+#math-scene-container {
+  width: 100%; height: 480px; border-radius: 12px; overflow: hidden;
+  background: var(--bg-card); border: 1px solid rgba(200,149,108,0.08);
+  position: relative;
+}
+.math-overlay {
+  position: absolute; z-index: 5; pointer-events: none;
+  top: 0; left: 0; right: 0; bottom: 0;
+}
+.math-equation-display {
+  position: absolute; bottom: 1.5rem; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 0.6rem;
+  background: rgba(15,14,13,0.9); padding: 0.9rem 1.8rem;
+  border-radius: 10px; backdrop-filter: blur(8px);
+  font-family: var(--mono); font-size: 1.15rem;
+  border: 1px solid rgba(255,255,255,0.05);
+}
+.math-word { font-weight: 600; transition: opacity 0.5s; }
+.math-word.w1 { color: var(--green); }
+.math-word.w2 { color: var(--red); }
+.math-word.w3 { color: var(--blue); }
+.math-word.result { color: var(--gold); }
+.math-op { color: var(--text-faint); }
+.math-step-indicator {
+  position: absolute; top: 1.5rem; left: 1.5rem;
+  font-size: 0.82rem; color: var(--text-dim);
+}
+.math-step-indicator .step-num { color: var(--accent); font-weight: 600; }
+.math-step-desc {
+  position: absolute; top: 1.5rem; right: 1.5rem;
+  font-size: 0.82rem; color: var(--text-dim); text-align: right;
+  max-width: 200px;
+}
+
+.analogy-buttons {
+  display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 1.5rem;
+}
+.analogy-btn {
+  background: var(--bg-card); border: 1px solid rgba(200,149,108,0.12);
+  color: var(--text); padding: 0.55rem 1.1rem; border-radius: 8px;
+  cursor: pointer; font-family: var(--sans); font-size: 0.82rem;
+  transition: all 0.3s;
+}
+.analogy-btn:hover { border-color: var(--accent); background: var(--bg-card-hover); }
+.analogy-btn.active {
+  border-color: var(--accent); background: rgba(200,149,108,0.08);
+  color: var(--accent);
+}
+
+.math-explain {
+  margin-top: 2rem; padding: 2rem; background: var(--bg-card);
+  border-radius: 12px; border: 1px solid rgba(200,149,108,0.08);
+}
+.math-explain h4 { font-family: var(--serif); font-size: 1.2rem; margin-bottom: 1rem; }
+.math-decompose {
+  font-family: var(--mono); font-size: 0.88rem; line-height: 2.1;
+  color: var(--text-dim);
+}
+.math-decompose .hl-green { color: var(--green); font-weight: 500; }
+.math-decompose .hl-red { color: var(--red); font-weight: 500; }
+.math-decompose .hl-blue { color: var(--blue); font-weight: 500; }
+.math-decompose .hl-gold { color: var(--gold); font-weight: 500; }
+
+/* ============ LEARNING SECTION ============ */
+.sentence-flow {
+  overflow: hidden; padding: 2rem 0; position: relative; margin: 2rem 0;
+}
+.sentence-flow::before, .sentence-flow::after {
+  content: ''; position: absolute; top: 0; bottom: 0; width: 80px; z-index: 2;
+}
+.sentence-flow::before { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
+.sentence-flow::after { right: 0; background: linear-gradient(to left, var(--bg), transparent); }
+.sentence-track {
+  display: flex; gap: 1.2rem;
+  animation: scrollSentences 40s linear infinite;
+  width: max-content;
+}
+@keyframes scrollSentences {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+.sentence {
+  white-space: nowrap; font-size: 1rem; color: var(--text-dim);
+  padding: 0.7rem 1.3rem; background: var(--bg-card); border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.04);
+}
+.sentence .hl-dog {
+  color: var(--green); font-weight: 500;
+  background: rgba(123,166,138,0.1); padding: 0.05rem 0.3rem; border-radius: 3px;
+}
+.sentence .hl-cat {
+  color: var(--blue); font-weight: 500;
+  background: rgba(110,153,200,0.1); padding: 0.05rem 0.3rem; border-radius: 3px;
+}
+.sentence .hl-car {
+  color: var(--red); font-weight: 500;
+  background: rgba(200,112,112,0.1); padding: 0.05rem 0.3rem; border-radius: 3px;
+}
+
+/* Convergence Canvas */
+#converge-canvas-container {
+  width: 100%; height: 280px; border-radius: 12px; overflow: hidden;
+  background: var(--bg-card); border: 1px solid rgba(200,149,108,0.08);
+  position: relative; margin: 2rem 0;
+}
+.converge-labels {
+  position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 2rem; z-index: 5;
+}
+.converge-label {
+  display: flex; align-items: center; gap: 0.4rem;
+  font-size: 0.78rem; color: var(--text-dim);
+}
+.converge-label .cdot {
+  width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+}
+.converge-phase {
+  position: absolute; top: 1rem; left: 50%; transform: translateX(-50%);
+  font-size: 0.78rem; color: var(--text-dim); letter-spacing: 0.1em;
+  text-transform: uppercase; z-index: 5;
+}
+
+/* ============ CODE SECTION ============ */
+.code-tabs {
+  display: flex; gap: 0.5rem; margin-bottom: 1rem;
+}
+.code-tab {
+  background: var(--bg-card); border: 1px solid rgba(200,149,108,0.1);
+  color: var(--text-dim); padding: 0.5rem 1.2rem; border-radius: 8px 8px 0 0;
+  cursor: pointer; font-family: var(--sans); font-size: 0.82rem;
+  transition: all 0.3s; border-bottom: none;
+}
+.code-tab:hover { color: var(--text); }
+.code-tab.active {
+  background: #1a1a1e; color: var(--accent);
+  border-color: rgba(200,149,108,0.2);
+}
+.code-panel { display: none; }
+.code-panel.active { display: block; }
+
+.code-block {
+  background: #1a1a1e; border-radius: 0 12px 12px 12px; overflow: hidden;
+  border: 1px solid rgba(200,149,108,0.08);
+}
+.code-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 0.8rem 1.5rem; background: rgba(255,255,255,0.02);
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+.code-header .filename {
+  font-family: var(--mono); font-size: 0.82rem; color: var(--accent);
+}
+.code-header .tag {
+  font-size: 0.68rem; padding: 0.2rem 0.6rem; border-radius: 4px;
+  background: rgba(123,166,138,0.12); color: var(--green);
+  text-transform: uppercase; letter-spacing: 0.05em;
+}
+.code-body { padding: 1.2rem 0; overflow-x: auto; }
+.code-body pre {
+  font-family: var(--mono); font-size: 0.78rem; line-height: 1.85;
+  color: #b0a898; tab-size: 4; counter-reset: line;
+}
+.code-line {
+  display: block; padding: 0 1.5rem 0 3.5rem; position: relative;
+  min-height: 1.85em;
+}
+.code-line:hover { background: rgba(255,255,255,0.02); }
+.code-line::before {
+  counter-increment: line;
+  content: counter(line);
+  position: absolute; left: 0; width: 2.8rem; text-align: right;
+  color: #333; font-size: 0.72rem; padding-right: 0.8rem;
+  user-select: none;
+}
+.code-body .comment { color: #5a5550; font-style: italic; }
+.code-body .keyword { color: var(--accent3); }
+.code-body .string { color: var(--green); }
+.code-body .function { color: var(--blue); }
+.code-body .builtin { color: var(--gold); }
+
+.code-output {
+  background: #111113; border-radius: 12px; padding: 1.5rem 2rem;
+  border: 1px solid rgba(200,149,108,0.06);
+  margin-top: 1rem;
+}
+.code-output h4 {
+  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.15em;
+  color: var(--text-faint); margin-bottom: 1rem;
+}
+.code-output pre {
+  font-family: var(--mono); font-size: 0.78rem; line-height: 1.8;
+  color: var(--green); opacity: 0.85;
+}
+
+/* ============ FOOTER ============ */
+footer {
+  border-top: 1px solid rgba(200,149,108,0.08);
+  padding: 5rem 2rem; text-align: center;
+  max-width: 800px; margin: 0 auto;
+}
+footer h3 {
+  font-family: var(--serif); font-size: 1.5rem; margin-bottom: 2rem;
+}
+.key-concepts {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 0.8rem;
+  margin-bottom: 3rem;
+}
+.concept-tag {
+  padding: 0.45rem 1.1rem; border-radius: 20px;
+  background: var(--bg-card); border: 1px solid rgba(200,149,108,0.08);
+  font-size: 0.82rem; color: var(--text-dim);
+}
+.footer-links {
+  display: flex; justify-content: center; gap: 2rem;
+  margin-bottom: 2rem; flex-wrap: wrap;
+}
+.footer-links a {
+  color: var(--accent); text-decoration: none; font-size: 0.88rem;
+  border-bottom: 1px solid rgba(200,149,108,0.25); padding-bottom: 2px;
+  transition: border-color 0.3s;
+}
+.footer-links a:hover { border-color: var(--accent); }
+.footer-note {
+  color: var(--text-faint); font-size: 0.82rem; margin-top: 2rem;
+  line-height: 1.8;
+}
+
+/* ============ RESPONSIVE ============ */
+@media (max-width: 768px) {
+  section { padding: 5rem 1.2rem; }
+  .nav-links { display: none; }
+  .vector-comparison { grid-template-columns: 1fr; }
+  .math-equation-display { font-size: 0.85rem; padding: 0.6rem 1rem; }
+  #similarity-scene-container { height: 320px; }
+  #math-scene-container { height: 360px; }
+  #converge-canvas-container { height: 220px; }
+  .score-card { overflow-x: auto; }
+  .hero-legend { gap: 0.8rem; }
+  .footer-links { flex-direction: column; align-items: center; }
+}
+</style>
+</head>
+<body>
+
+<!-- NAVIGATION -->
+<nav id="main-nav">
+  <div class="nav-logo">Word2Vec</div>
+  <ul class="nav-links">
+    <li><a href="#vectors">Vectors</a></li>
+    <li><a href="#similarity">Similarity</a></li>
+    <li><a href="#math">Word Math</a></li>
+    <li><a href="#learning">How It Learns</a></li>
+    <li><a href="#code">The Code</a></li>
+  </ul>
+</nav>
+
+<!-- ============ HERO ============ -->
+<section id="hero">
+  <canvas id="hero-canvas"></canvas>
+  <div class="hero-overlay">
+    <h1>Words Live in <em>Space</em></h1>
+    <p class="hero-subtitle">An interactive exploration of how computers learn the meaning of words through vectors</p>
+    <div class="hero-legend">
+      <span class="hero-legend-item"><span class="hero-legend-dot" style="background:#7ba68a"></span> Animals</span>
+      <span class="hero-legend-item"><span class="hero-legend-dot" style="background:#c8956c"></span> Countries</span>
+      <span class="hero-legend-item"><span class="hero-legend-dot" style="background:#8b7ec8"></span> Emotions</span>
+      <span class="hero-legend-item"><span class="hero-legend-dot" style="background:#c8b06c"></span> Royalty</span>
+      <span class="hero-legend-item"><span class="hero-legend-dot" style="background:#6e99c8"></span> Cities</span>
+    </div>
+  </div>
+  <div class="scroll-hint">Scroll to explore</div>
+</section>
+
+<!-- ============ WHAT IS A WORD VECTOR ============ -->
+<section id="vectors">
+  <div class="fade-in">
+    <div class="section-divider"></div>
+    <p class="section-label">Chapter I</p>
+    <h2 class="section-title">What is a Word Vector?</h2>
+    <p class="section-subtitle">Every word becomes a list of numbers &mdash; 300 of them. Each number captures a hidden property of the word's meaning that the computer discovered on its own.</p>
+  </div>
+
+  <div class="insight-box fade-in delay-1">
+    <strong>The core idea:</strong> Words that appear in similar sentences end up with similar numbers.<br>
+    "I have a <em>dog</em>" and "I have a <em>cat</em>" &rarr; dog and cat get similar vectors.
+  </div>
+
+  <p class="fade-in delay-1" style="color:var(--text-dim); margin: 2.5rem 0 0.5rem; font-size: 0.95rem;">
+    Think of it as a <strong style="color:var(--text)">score card</strong> with hidden properties:
+  </p>
+
+  <div class="score-card fade-in delay-2">
+    <table>
+      <thead>
+        <tr>
+          <th></th>
+          <th>Alive?</th>
+          <th>Pet?</th>
+          <th>Wild?</th>
+          <th>Royalty?</th>
+          <th>Place?</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="word-cell">dog</td>
+          <td class="score-high">9</td>
+          <td class="score-high">9</td>
+          <td class="score-low">1</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+        </tr>
+        <tr>
+          <td class="word-cell">cat</td>
+          <td class="score-high">9</td>
+          <td class="score-high">9</td>
+          <td class="score-low">2</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+        </tr>
+        <tr>
+          <td class="word-cell">lion</td>
+          <td class="score-high">9</td>
+          <td class="score-low">0</td>
+          <td class="score-high">10</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+        </tr>
+        <tr>
+          <td class="word-cell">king</td>
+          <td class="score-high">9</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+          <td class="score-high">10</td>
+          <td class="score-low">0</td>
+        </tr>
+        <tr>
+          <td class="word-cell">paris</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+          <td class="score-high">9</td>
+        </tr>
+        <tr>
+          <td class="word-cell">pizza</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+          <td class="score-low">0</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="fade-in delay-2" style="color:var(--text-dim); margin: 1rem 0 0.5rem; font-size: 0.88rem;">
+    In reality, there are 300 properties &mdash; and the computer discovers them all by itself. Here's what the bars look like for three words:
+  </p>
+
+  <div class="vector-comparison">
+    <div class="vector-card fade-in delay-2" id="vec-dog">
+      <h3>dog</h3>
+      <p class="word-label">300 hidden properties &rarr; 10 shown</p>
+      <div class="bars-container" data-word="dog"></div>
+      <span class="similarity-badge high">Animal &bull; Pet &bull; Alive</span>
+    </div>
+    <div class="vector-card fade-in delay-3" id="vec-cat">
+      <h3>cat</h3>
+      <p class="word-label">Very similar pattern to dog</p>
+      <div class="bars-container" data-word="cat"></div>
+      <span class="similarity-badge high">Similarity to dog: 0.92</span>
+    </div>
+    <div class="vector-card fade-in delay-4" id="vec-car">
+      <h3>car</h3>
+      <p class="word-label">Completely different pattern</p>
+      <div class="bars-container" data-word="car"></div>
+      <span class="similarity-badge low">Similarity to dog: 0.36</span>
+    </div>
+  </div>
+
+  <div class="raw-vector fade-in" style="margin-top: 2.5rem;">
+    <span class="label">king</span> &rarr; [<span class="num pos">0.50</span>, <span class="num pos">0.68</span>, <span class="num neg">-0.59</span>, <span class="num pos">0.33</span>, <span class="num pos">0.45</span>, <span class="num neg">-0.89</span>, <span class="num pos">0.17</span>, <span class="num">...</span> <em>300 numbers total</em>]
+  </div>
+
+  <div class="insight-box fade-in" style="margin-top: 2rem;">
+    <strong>Think of it this way:</strong> Ketchup and mustard both live in the fridge &mdash; so they're similar. A hammer lives in the toolbox &mdash; it's different. Words that "live" in the same sentences become neighbors in vector space.
+  </div>
+</section>
+
+<!-- ============ SIMILARITY ============ -->
+<section id="similarity">
+  <div class="fade-in">
+    <div class="section-divider"></div>
+    <p class="section-label">Chapter II</p>
+    <h2 class="section-title">Measuring Similarity</h2>
+    <p class="section-subtitle">Two words shown as arrows from the origin. The smaller the angle between them, the more similar they are. This is called <strong style="color:var(--text)">cosine similarity</strong>.</p>
+  </div>
+
+  <div class="fade-in delay-1">
+    <div id="similarity-scene-container">
+      <div class="sim-overlay">
+        <div class="sim-score-display">
+          <div class="sim-score-number" id="sim-score">0.92</div>
+          <div class="sim-score-label">cosine similarity</div>
+        </div>
+        <div class="sim-word-labels">
+          <span class="sim-word-tag a" id="sim-word-a">cat</span>
+          <span class="sim-word-tag b" id="sim-word-b">dog</span>
+        </div>
+        <div class="sim-angle-label" id="sim-angle-label"></div>
+      </div>
+    </div>
+
+    <div class="pair-buttons" id="pair-buttons">
+      <button class="pair-btn active" data-pair="0">cat &harr; dog <span class="score-preview">0.92</span></button>
+      <button class="pair-btn" data-pair="1">king &harr; queen <span class="score-preview">0.78</span></button>
+      <button class="pair-btn" data-pair="2">happy &harr; sad <span class="score-preview">0.69</span></button>
+      <button class="pair-btn" data-pair="3">cat &harr; car <span class="score-preview">0.36</span></button>
+      <button class="pair-btn" data-pair="4">run &harr; jog <span class="score-preview">0.21</span></button>
+    </div>
+
+    <div class="insight-box" style="margin-top: 2rem;">
+      <strong>Surprise:</strong> "happy" and "sad" score <strong>0.69</strong> &mdash; quite similar! Because "I feel <em>happy</em>" and "I feel <em>sad</em>" have the same structure. And "run" and "jog" score only <strong>0.21</strong> because "run" has many meanings (run a company, run for president). The model learns <em>usage</em>, not dictionary definitions.
+    </div>
+  </div>
+</section>
+
+<!-- ============ WORD MATH ============ -->
+<section id="math">
+  <div class="fade-in">
+    <div class="section-divider"></div>
+    <p class="section-label">Chapter III</p>
+    <h2 class="section-title">The Magic of Word Math</h2>
+    <p class="section-subtitle">You can do arithmetic with word vectors. Subtract one concept, add another &mdash; and land on a real word. Watch the vectors move step by step.</p>
+  </div>
+
+  <div class="fade-in delay-1">
+    <div id="math-scene-container">
+      <div class="math-overlay">
+        <div class="math-step-indicator">
+          Step <span class="step-num" id="math-step-num">1</span> of 3
+        </div>
+        <div class="math-step-desc" id="math-step-desc">Start at king</div>
+        <div class="math-equation-display">
+          <span class="math-word w1" id="eq-w1">king</span>
+          <span class="math-op">&minus;</span>
+          <span class="math-word w2" id="eq-w2">man</span>
+          <span class="math-op">+</span>
+          <span class="math-word w3" id="eq-w3">woman</span>
+          <span class="math-op">=</span>
+          <span class="math-word result" id="eq-result">queen</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="analogy-buttons" id="analogy-buttons">
+      <button class="analogy-btn active" data-idx="0">king &rarr; queen</button>
+      <button class="analogy-btn" data-idx="1">Paris &rarr; Berlin</button>
+      <button class="analogy-btn" data-idx="2">walked &rarr; swam</button>
+      <button class="analogy-btn" data-idx="3">bigger &rarr; smaller</button>
+      <button class="analogy-btn" data-idx="4">son &rarr; daughter</button>
+    </div>
+  </div>
+
+  <div class="math-explain fade-in delay-2">
+    <h4>How does this work?</h4>
+    <div class="math-decompose" id="math-decompose">
+      <span class="hl-green">king</span> = royalty + male<br>
+      <span class="hl-red">man</span> &nbsp;= male<br>
+      <span class="hl-blue">woman</span> = female<br><br>
+      <span class="hl-green">king</span> &minus; <span class="hl-red">man</span> + <span class="hl-blue">woman</span><br>
+      = (royalty + male) &minus; (male) + (female)<br>
+      = royalty + female<br>
+      = <span class="hl-gold">queen</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HOW IT LEARNS ============ -->
+<section id="learning">
+  <div class="fade-in">
+    <div class="section-divider"></div>
+    <p class="section-label">Chapter IV</p>
+    <h2 class="section-title">How the Computer Learns</h2>
+    <p class="section-subtitle">The model reads billions of sentences. Words that keep appearing in the same contexts gradually converge to the same region of space.</p>
+  </div>
+
+  <div class="sentence-flow fade-in delay-1">
+    <div class="sentence-track" id="sentence-track">
+      <div class="sentence">The <span class="hl-dog">dog</span> chased the ball in the park</div>
+      <div class="sentence">I adopted a <span class="hl-cat">cat</span> from the shelter</div>
+      <div class="sentence">My <span class="hl-dog">dog</span> loves going for walks</div>
+      <div class="sentence">The <span class="hl-cat">cat</span> sat on the warm windowsill</div>
+      <div class="sentence">She took the <span class="hl-dog">dog</span> to the vet</div>
+      <div class="sentence">A <span class="hl-cat">cat</span> was purring on my lap</div>
+      <div class="sentence">He drove his <span class="hl-car">car</span> to the office downtown</div>
+      <div class="sentence">The <span class="hl-dog">dog</span> barked at the mailman</div>
+      <div class="sentence">Her <span class="hl-cat">cat</span> knocked the vase off the table</div>
+      <div class="sentence">I parked my <span class="hl-car">car</span> in the garage</div>
+      <div class="sentence">The <span class="hl-dog">dog</span> wagged its tail happily</div>
+      <div class="sentence">Our <span class="hl-cat">cat</span> sleeps on the couch all day</div>
+      <!-- Duplicate for seamless loop -->
+      <div class="sentence">The <span class="hl-dog">dog</span> chased the ball in the park</div>
+      <div class="sentence">I adopted a <span class="hl-cat">cat</span> from the shelter</div>
+      <div class="sentence">My <span class="hl-dog">dog</span> loves going for walks</div>
+      <div class="sentence">The <span class="hl-cat">cat</span> sat on the warm windowsill</div>
+      <div class="sentence">She took the <span class="hl-dog">dog</span> to the vet</div>
+      <div class="sentence">A <span class="hl-cat">cat</span> was purring on my lap</div>
+      <div class="sentence">He drove his <span class="hl-car">car</span> to the office downtown</div>
+      <div class="sentence">The <span class="hl-dog">dog</span> barked at the mailman</div>
+      <div class="sentence">Her <span class="hl-cat">cat</span> knocked the vase off the table</div>
+      <div class="sentence">I parked my <span class="hl-car">car</span> in the garage</div>
+      <div class="sentence">The <span class="hl-dog">dog</span> wagged its tail happily</div>
+      <div class="sentence">Our <span class="hl-cat">cat</span> sleeps on the couch all day</div>
+    </div>
+  </div>
+
+  <p class="fade-in delay-1" style="color:var(--text-dim); text-align:center; margin: 1rem 0 0.5rem; font-size:0.92rem;">
+    <span style="color:var(--green)">dog</span> and <span style="color:var(--blue)">cat</span> keep appearing in the same kinds of sentences &mdash; so their vectors converge. <span style="color:var(--red)">car</span> stays far away.
+  </p>
+
+  <div id="converge-canvas-container" class="fade-in delay-2">
+    <div class="converge-phase" id="converge-phase">Before Training &mdash; Random Positions</div>
+    <canvas id="converge-canvas"></canvas>
+    <div class="converge-labels">
+      <span class="converge-label"><span class="cdot" style="background:var(--green)"></span> dog</span>
+      <span class="converge-label"><span class="cdot" style="background:var(--blue)"></span> cat</span>
+      <span class="converge-label"><span class="cdot" style="background:var(--red)"></span> car</span>
+    </div>
+  </div>
+
+  <div class="insight-box fade-in" style="margin-top: 2rem;">
+    <strong>Key insight:</strong> The model learns <em>usage</em>, not <em>meaning</em>. It has never seen a picture of a dog. It only knows which words appear nearby in sentences. Words used in the same way end up close together in the 300-dimensional space.
+  </div>
+</section>
+
+<!-- ============ THE CODE ============ -->
+<section id="code">
+  <div class="fade-in">
+    <div class="section-divider"></div>
+    <p class="section-label">Chapter V</p>
+    <h2 class="section-title">The Code</h2>
+    <p class="section-subtitle">The full experiment. Load a model trained by Google on 100 billion words of news articles, then explore it.</p>
+  </div>
+
+  <div class="fade-in delay-1">
+    <div class="code-tabs">
+      <button class="code-tab active" data-tab="0">Part 1 &mdash; Finding Similar Words</button>
+      <button class="code-tab" data-tab="1">Part 2 &mdash; Word Arithmetic</button>
+    </div>
+
+    <!-- Part 1 -->
+    <div class="code-panel active" id="code-panel-0">
+      <div class="code-block">
+        <div class="code-header">
+          <span class="filename">experiment1_part1.py</span>
+          <span class="tag">Python</span>
+        </div>
+        <div class="code-body"><pre id="code-part1"></pre></div>
+      </div>
+      <div class="code-output">
+        <h4>Expected Output</h4>
+        <pre>Loading model... (This may take a while)
+Model loaded!
+
+Words similar to 'king':
+  prince: 0.8237
+  queen: 0.7839
+  emperor: 0.7722
+  son: 0.7691
+  kingdom: 0.7508
+
+Similarity between 'king' and 'queen': 0.7839
+
+Odd one out from ['apple', 'banana', 'grape', 'car']: car</pre>
+      </div>
+    </div>
+
+    <!-- Part 2 -->
+    <div class="code-panel" id="code-panel-1">
+      <div class="code-block">
+        <div class="code-header">
+          <span class="filename">experiment1_part2.py</span>
+          <span class="tag">Python</span>
+        </div>
+        <div class="code-body"><pre id="code-part2"></pre></div>
+      </div>
+      <div class="code-output">
+        <h4>Expected Output</h4>
+        <pre>Loading model... (This may take a while)
+Model loaded!
+
+'king' - 'man' + 'woman' = 'queen'
+'Paris' - 'France' + 'Germany' = 'Berlin'
+'walked' - 'walk' + 'swim' = 'swam'
+'bigger' - 'big' + 'small' = 'smaller'
+
+============================================================
+ANALOGY SUMMARY TABLE
+============================================================
+  Equation                       Expected   Got        Match?
+  --------                       --------   ---        ------
+  king - man + woman             queen      queen      Yes
+  Paris - France + Germany       Berlin     Berlin     Yes
+  walked - walk + swim           swam       swam       Yes
+  bigger - big + small           smaller    smaller    Yes
+  son - man + woman              daughter   daughter   Yes
+  Tokyo - Japan + China          Beijing    Beijing    Yes
+
+============================================================
+EXPERIMENT 1 COMPLETE
+============================================================</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FOOTER ============ -->
+<footer>
+  <h3>Key Concepts</h3>
+  <div class="key-concepts">
+    <span class="concept-tag">Word Vectors</span>
+    <span class="concept-tag">300 Dimensions</span>
+    <span class="concept-tag">Cosine Similarity</span>
+    <span class="concept-tag">Vector Arithmetic</span>
+    <span class="concept-tag">Analogies</span>
+    <span class="concept-tag">Context = Meaning</span>
+  </div>
+  <div class="footer-links">
+    <a href="part1_what_are_word_vectors.md">Part 1 &mdash; What Are Word Vectors?</a>
+    <a href="part2_vector_arithmetic_and_bias.md">Part 2 &mdash; Vector Arithmetic &amp; Bias</a>
+  </div>
+  <p class="footer-note">
+    Words that appear in similar sentences end up with similar numbers.<br>
+    That's the whole idea. Everything else follows from there.
+  </p>
+</footer>
+
+<!-- ============ JAVASCRIPT ============ -->
+<script>
+// ====================================================================
+// DATA
+// ====================================================================
+
+// Labeled vector properties for the bar charts
+const vectorProperties = [
+  'Alive?', 'Pet?', 'Furry?', 'Wild?', 'Royalty?',
+  'Place?', 'Vehicle?', 'Emotion?', 'Has legs?', 'Domestic?'
+];
+
+const vectorData = {
+  dog: [9, 9, 8, 1, 0, 0, 0, 0, 9, 9],
+  cat: [9, 9, 9, 2, 0, 0, 0, 0, 9, 8],
+  car: [0, 0, 0, 0, 0, 0, 10, 0, 0, 0],
+};
+
+const similarityPairs = [
+  { a: 'cat',   b: 'dog',   score: 0.92, dirA: [0.7, 1.8, 0.3],  dirB: [0.8, 1.7, 0.5] },
+  { a: 'king',  b: 'queen', score: 0.78, dirA: [1.5, 1.2, -0.3], dirB: [1.0, 1.6, 0.4] },
+  { a: 'happy', b: 'sad',   score: 0.69, dirA: [-0.3, 1.8, 0.8], dirB: [0.5, 1.5, -0.8] },
+  { a: 'cat',   b: 'car',   score: 0.36, dirA: [0.7, 1.8, 0.3],  dirB: [-1.2, 0.5, 1.5] },
+  { a: 'run',   b: 'jog',   score: 0.21, dirA: [1.8, 0.3, 0.5],  dirB: [-0.5, 0.8, -1.8] },
+];
+
+const analogies = [
+  { w1: 'king', w2: 'man', w3: 'woman', result: 'queen',
+    steps: ['Start at king', 'Subtract man (remove "male")', 'Add woman (add "female") \u2192 queen'],
+    decompose: `<span class="hl-green">king</span> = royalty + male<br><span class="hl-red">man</span> &nbsp;= male<br><span class="hl-blue">woman</span> = female<br><br><span class="hl-green">king</span> &minus; <span class="hl-red">man</span> + <span class="hl-blue">woman</span><br>= (royalty + male) &minus; (male) + (female)<br>= royalty + female<br>= <span class="hl-gold">queen</span>` },
+  { w1: 'Paris', w2: 'France', w3: 'Germany', result: 'Berlin',
+    steps: ['Start at Paris', 'Subtract France (remove country)', 'Add Germany (new country) \u2192 Berlin'],
+    decompose: `<span class="hl-green">Paris</span> = capital + France<br><span class="hl-red">France</span> = France<br><span class="hl-blue">Germany</span> = Germany<br><br><span class="hl-green">Paris</span> &minus; <span class="hl-red">France</span> + <span class="hl-blue">Germany</span><br>= (capital + France) &minus; (France) + (Germany)<br>= capital + Germany<br>= <span class="hl-gold">Berlin</span>` },
+  { w1: 'walked', w2: 'walk', w3: 'swim', result: 'swam',
+    steps: ['Start at walked', 'Subtract walk (remove base verb)', 'Add swim (new base verb) \u2192 swam'],
+    decompose: `<span class="hl-green">walked</span> = walk + past tense<br><span class="hl-red">walk</span> &nbsp;= walk<br><span class="hl-blue">swim</span> &nbsp;= swim<br><br><span class="hl-green">walked</span> &minus; <span class="hl-red">walk</span> + <span class="hl-blue">swim</span><br>= (walk + past tense) &minus; (walk) + (swim)<br>= swim + past tense<br>= <span class="hl-gold">swam</span>` },
+  { w1: 'bigger', w2: 'big', w3: 'small', result: 'smaller',
+    steps: ['Start at bigger', 'Subtract big (remove base adjective)', 'Add small (new adjective) \u2192 smaller'],
+    decompose: `<span class="hl-green">bigger</span> = big + comparative<br><span class="hl-red">big</span> &nbsp;&nbsp;= big<br><span class="hl-blue">small</span> &nbsp;= small<br><br><span class="hl-green">bigger</span> &minus; <span class="hl-red">big</span> + <span class="hl-blue">small</span><br>= (big + comparative) &minus; (big) + (small)<br>= small + comparative<br>= <span class="hl-gold">smaller</span>` },
+  { w1: 'son', w2: 'man', w3: 'woman', result: 'daughter',
+    steps: ['Start at son', 'Subtract man (remove "male")', 'Add woman (add "female") \u2192 daughter'],
+    decompose: `<span class="hl-green">son</span> = child + male<br><span class="hl-red">man</span> = male<br><span class="hl-blue">woman</span> = female<br><br><span class="hl-green">son</span> &minus; <span class="hl-red">man</span> + <span class="hl-blue">woman</span><br>= (child + male) &minus; (male) + (female)<br>= child + female<br>= <span class="hl-gold">daughter</span>` },
+];
+
+// Math scene vector positions — now the arithmetic is accurate:
+// result ≈ w1 - w2 + w3  (as vectors from origin)
+const analogyVectors = [
+  { w1: {x:2.0, y:2.2, z:-0.5}, w2: {x:1.2, y:0.5, z:0.3}, w3: {x:-0.3, y:1.0, z:0.8}, result: {x:0.5, y:2.7, z:0.0} },
+  { w1: {x:2.2, y:1.8, z:0.0}, w2: {x:1.5, y:0.3, z:-0.5}, w3: {x:-0.5, y:0.5, z:-0.8}, result: {x:0.2, y:2.0, z:-0.3} },
+  { w1: {x:-0.8, y:2.2, z:0.5}, w2: {x:-0.5, y:1.0, z:0.2}, w3: {x:1.0, y:0.8, z:-0.4}, result: {x:0.7, y:2.0, z:-0.1} },
+  { w1: {x:0.8, y:2.5, z:-0.3}, w2: {x:0.5, y:1.2, z:0.0}, w3: {x:-0.8, y:1.0, z:0.3}, result: {x:-0.5, y:2.3, z:0.0} },
+  { w1: {x:1.5, y:2.0, z:0.3}, w2: {x:1.2, y:0.5, z:0.3}, w3: {x:-0.3, y:1.0, z:0.8}, result: {x:0.0, y:2.5, z:0.8} },
+];
+
+// Hero words
+const heroWords = [
+  { text: 'dog',     x: -3.0, y: 1.0,  z: -2.0, category: 'animal' },
+  { text: 'cat',     x: -2.4, y: 1.6,  z: -1.4, category: 'animal' },
+  { text: 'lion',    x: -3.6, y: 0.4,  z: -2.6, category: 'animal' },
+  { text: 'tiger',   x: -2.0, y: 0.7,  z: -2.8, category: 'animal' },
+  { text: 'horse',   x: -3.8, y: 1.8,  z: -1.0, category: 'animal' },
+  { text: 'france',  x: 3.0,  y: -1.0, z: 2.0,  category: 'country' },
+  { text: 'germany', x: 2.4,  y: -0.4, z: 2.6,  category: 'country' },
+  { text: 'japan',   x: 3.6,  y: -1.6, z: 1.4,  category: 'country' },
+  { text: 'china',   x: 2.0,  y: -1.3, z: 3.0,  category: 'country' },
+  { text: 'happy',   x: 0.0,  y: 3.2,  z: 0.0,  category: 'emotion' },
+  { text: 'sad',     x: 0.6,  y: 3.7,  z: -0.6, category: 'emotion' },
+  { text: 'angry',   x: -0.6, y: 2.8,  z: 0.6,  category: 'emotion' },
+  { text: 'calm',    x: 0.3,  y: 3.4,  z: 0.4,  category: 'emotion' },
+  { text: 'king',    x: 1.0,  y: 0.0,  z: -3.0, category: 'royalty' },
+  { text: 'queen',   x: 1.6,  y: 0.6,  z: -2.4, category: 'royalty' },
+  { text: 'prince',  x: 0.4,  y: -0.3, z: -3.6, category: 'royalty' },
+  { text: 'paris',   x: 3.2,  y: 1.6,  z: -0.4, category: 'city' },
+  { text: 'berlin',  x: 2.8,  y: 1.0,  z: 0.2,  category: 'city' },
+  { text: 'tokyo',   x: 3.4,  y: 1.9,  z: 0.6,  category: 'city' },
+];
+
+const categoryColors = {
+  animal: 0x7ba68a, country: 0xc8956c, emotion: 0x8b7ec8,
+  royalty: 0xc8b06c, city: 0x6e99c8,
+};
+
+// ====================================================================
+// UTILITIES
+// ====================================================================
+
+function intToHex(n) { return '#' + n.toString(16).padStart(6, '0'); }
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;');
+}
+function lerp(a, b, t) { return a + (b - a) * t; }
+function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+// ====================================================================
+// CODE SYNTAX HIGHLIGHTING
+// ====================================================================
+
+function highlightPython(code) {
+  return code.split('\n').map(line => {
+    if (/^\s*#/.test(line)) {
+      return `<span class="code-line"><span class="comment">${escHtml(line)}</span></span>`;
+    }
+    let r = escHtml(line);
+    r = r.replace(/(f?&quot;[^&]*?&quot;|f?&#x27;[^&]*?&#x27;)/g, '<span class="string">$1</span>');
+    ['import','from','as','def','try','except','for','in','if','else','return'].forEach(kw => {
+      r = r.replace(new RegExp(`\\b(${kw})\\b`, 'g'), '<span class="keyword">$1</span>');
+    });
+    ['print','KeyError','True','False','None'].forEach(b => {
+      r = r.replace(new RegExp(`\\b(${b})\\b`, 'g'), '<span class="builtin">$1</span>');
+    });
+    r = r.replace(/\b(find_similar|check_similarity|odd_one_out|word_arithmetic|load|most_similar|similarity|doesnt_match)\b/g, '<span class="function">$1</span>');
+    return `<span class="code-line">${r}</span>`;
+  }).join('\n');
+}
+
+// ====================================================================
+// HERO 3D SCENE
+// ====================================================================
+
+let heroScene, heroCamera, heroRenderer, starField;
+let heroLabels = [], heroMeshes = [];
+let heroTime = 0;
+
+function initHeroScene() {
+  const canvas = document.getElementById('hero-canvas');
+  heroScene = new THREE.Scene();
+  heroCamera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 120);
+  heroCamera.position.set(0, 2, 9);
+
+  heroRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  heroRenderer.setSize(window.innerWidth, window.innerHeight);
+  heroRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  heroRenderer.setClearColor(0x0f0e0d, 1);
+
+  // Stars
+  const starGeo = new THREE.BufferGeometry();
+  const starPos = new Float32Array(4500);
+  const starSizes = new Float32Array(1500);
+  for (let i = 0; i < 4500; i++) starPos[i] = (Math.random() - 0.5) * 80;
+  for (let i = 0; i < 1500; i++) starSizes[i] = Math.random() * 1.5 + 0.3;
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  starGeo.setAttribute('size', new THREE.BufferAttribute(starSizes, 1));
+  const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.06, transparent: true, opacity: 0.5, sizeAttenuation: true });
+  starField = new THREE.Points(starGeo, starMat);
+  heroScene.add(starField);
+
+  // Cluster connections
+  const cats = {};
+  heroWords.forEach(w => { (cats[w.category] = cats[w.category] || []).push(w); });
+  Object.entries(cats).forEach(([cat, words]) => {
+    for (let i = 0; i < words.length; i++) {
+      for (let j = i + 1; j < words.length; j++) {
+        const geo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(words[i].x, words[i].y, words[i].z),
+          new THREE.Vector3(words[j].x, words[j].y, words[j].z),
+        ]);
+        heroScene.add(new THREE.Line(geo, new THREE.LineBasicMaterial({
+          color: categoryColors[cat], transparent: true, opacity: 0.1
+        })));
+      }
+    }
+  });
+
+  // Word spheres with glow
+  heroWords.forEach((w, idx) => {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.09, 16, 16),
+      new THREE.MeshBasicMaterial({ color: categoryColors[w.category] })
+    );
+    mesh.position.set(w.x, w.y, w.z);
+    heroScene.add(mesh);
+
+    const glow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 16, 16),
+      new THREE.MeshBasicMaterial({ color: categoryColors[w.category], transparent: true, opacity: 0.1 })
+    );
+    glow.position.copy(mesh.position);
+    heroScene.add(glow);
+
+    heroMeshes.push({ mesh, glow, baseY: w.y, phase: Math.random() * Math.PI * 2 });
+  });
+
+  // HTML labels
+  const container = document.getElementById('hero');
+  heroWords.forEach((w, i) => {
+    const el = document.createElement('div');
+    el.textContent = w.text;
+    el.style.cssText = `position:absolute;z-index:3;pointer-events:none;font-family:var(--serif);font-weight:400;color:${intToHex(categoryColors[w.category])};text-shadow:0 0 12px rgba(0,0,0,0.9);white-space:nowrap;transition:opacity 0.2s;will-change:transform;`;
+    container.appendChild(el);
+    heroLabels.push({ el, pos: new THREE.Vector3(w.x, w.y + 0.3, w.z), idx: i });
+  });
+}
+
+function animateHero() {
+  requestAnimationFrame(animateHero);
+  heroTime += 0.003;
+
+  // Float each word gently
+  heroMeshes.forEach((m, i) => {
+    const bob = Math.sin(heroTime * 2 + m.phase) * 0.08;
+    m.mesh.position.y = m.baseY + bob;
+    m.glow.position.y = m.baseY + bob;
+    heroLabels[i].pos.y = m.baseY + bob + 0.3;
+  });
+
+  // Orbit
+  heroCamera.position.x = Math.sin(heroTime * 0.4) * 9;
+  heroCamera.position.z = Math.cos(heroTime * 0.4) * 9;
+  heroCamera.position.y = 2 + Math.sin(heroTime * 0.25) * 1.2;
+  heroCamera.lookAt(0, 0.5, 0);
+
+  starField.rotation.y += 0.00015;
+  starField.rotation.x += 0.00008;
+
+  heroRenderer.render(heroScene, heroCamera);
+
+  // Update labels with depth-based sizing
+  heroLabels.forEach(({ el, pos }) => {
+    const p = pos.clone().project(heroCamera);
+    if (p.z > 1) { el.style.opacity = '0'; return; }
+    const x = (p.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-p.y * 0.5 + 0.5) * window.innerHeight;
+    const depth = Math.max(0.4, 1 - p.z * 0.6);
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    el.style.fontSize = (0.7 + depth * 0.4) + 'rem';
+    el.style.opacity = String(Math.min(0.95, depth));
+  });
+}
+
+// ====================================================================
+// SIMILARITY 3D SCENE
+// ====================================================================
+
+let simScene, simCamera, simRenderer;
+let simArrowA, simArrowB, simArcLine;
+let simTargetA = [0.7,1.8,0.3], simTargetB = [0.8,1.7,0.5];
+let simCurrentA = [0.7,1.8,0.3], simCurrentB = [0.8,1.7,0.5];
+
+function initSimScene() {
+  const container = document.getElementById('similarity-scene-container');
+  simScene = new THREE.Scene();
+  simCamera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+  simCamera.position.set(0, 2, 5.5);
+  simCamera.lookAt(0, 0.8, 0);
+
+  simRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  simRenderer.setSize(container.clientWidth, container.clientHeight);
+  simRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  simRenderer.setClearColor(0x1a1918, 1);
+  container.insertBefore(simRenderer.domElement, container.firstChild);
+
+  // Subtle grid
+  heroScene.add(new THREE.GridHelper(8, 16, 0x252423, 0x1d1c1b));
+  simScene.add(new THREE.GridHelper(6, 12, 0x252423, 0x1d1c1b));
+
+  // Origin
+  simScene.add(new THREE.Mesh(
+    new THREE.SphereGeometry(0.05, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0x444444 })
+  ));
+
+  // Axes hint (very subtle)
+  [
+    { dir: [3,0,0], color: 0x333333 },
+    { dir: [0,3,0], color: 0x333333 },
+    { dir: [0,0,3], color: 0x333333 },
+  ].forEach(({ dir, color }) => {
+    const geo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0,0,0), new THREE.Vector3(...dir)
+    ]);
+    simScene.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.15 })));
+  });
+
+  simArrowA = makeArrow3D(0x7ba68a);
+  simArrowB = makeArrow3D(0x6e99c8);
+  simScene.add(simArrowA.group);
+  simScene.add(simArrowB.group);
+
+  // Arc between arrows
+  const arcGeo = new THREE.BufferGeometry();
+  arcGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(120 * 3), 3));
+  simArcLine = new THREE.Line(arcGeo, new THREE.LineBasicMaterial({ color: 0xc8b06c, transparent: true, opacity: 0.4 }));
+  simScene.add(simArcLine);
+
+  updateSimPair(0, false);
+  requestAnimationFrame(animateSim);
+}
+
+function makeArrow3D(color) {
+  const group = new THREE.Group();
+  // Shaft
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.025, 1, 8),
+    new THREE.MeshBasicMaterial({ color })
+  );
+  shaft.geometry.translate(0, 0.5, 0);
+  group.add(shaft);
+  // Head
+  const head = new THREE.Mesh(
+    new THREE.ConeGeometry(0.07, 0.18, 8),
+    new THREE.MeshBasicMaterial({ color })
+  );
+  head.geometry.translate(0, 1.09, 0);
+  group.add(head);
+  // Tip sphere
+  const tip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.06, 12, 12),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6 })
+  );
+  group.add(tip);
+
+  return { group, tip };
+}
+
+function pointGroupAtTarget(group, target) {
+  const len = Math.sqrt(target[0]**2 + target[1]**2 + target[2]**2);
+  const dir = new THREE.Vector3(target[0]/len, target[1]/len, target[2]/len);
+  group.scale.set(1, len, 1);
+  group.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+}
+
+function updateSimArc(a, b) {
+  const positions = simArcLine.geometry.attributes.position.array;
+  const va = new THREE.Vector3(...a).normalize();
+  const vb = new THREE.Vector3(...b).normalize();
+  const r = 0.7;
+  for (let i = 0; i < 120; i++) {
+    const t = i / 119;
+    const v = va.clone().lerp(vb, t).normalize().multiplyScalar(r);
+    positions[i*3] = v.x; positions[i*3+1] = v.y; positions[i*3+2] = v.z;
+  }
+  simArcLine.geometry.attributes.position.needsUpdate = true;
+}
+
+function updateSimPair(idx, animate = true) {
+  const pair = similarityPairs[idx];
+  simTargetA = [...pair.dirA];
+  simTargetB = [...pair.dirB];
+
+  if (!animate) {
+    simCurrentA = [...simTargetA];
+    simCurrentB = [...simTargetB];
+    pointGroupAtTarget(simArrowA.group, simCurrentA);
+    pointGroupAtTarget(simArrowB.group, simCurrentB);
+    const lenA = Math.sqrt(simCurrentA[0]**2+simCurrentA[1]**2+simCurrentA[2]**2);
+    simArrowA.tip.position.set(0, 1.09/lenA*lenA, 0);
+    const lenB = Math.sqrt(simCurrentB[0]**2+simCurrentB[1]**2+simCurrentB[2]**2);
+    simArrowB.tip.position.set(0, 1.09/lenB*lenB, 0);
+    updateSimArc(simCurrentA, simCurrentB);
+  }
+
+  document.getElementById('sim-word-a').textContent = pair.a;
+  document.getElementById('sim-word-b').textContent = pair.b;
+
+  const scoreEl = document.getElementById('sim-score');
+  scoreEl.classList.toggle('low-score', pair.score < 0.5);
+
+  // Angle label
+  const angle = Math.acos(Math.min(1, pair.score)) * (180 / Math.PI);
+  document.getElementById('sim-angle-label').textContent = angle.toFixed(0) + '\u00B0';
+
+  animateValue(scoreEl, parseFloat(scoreEl.textContent) || 0, pair.score, 500);
+
+  document.querySelectorAll('.pair-btn').forEach((btn, i) => btn.classList.toggle('active', i === idx));
+}
+
+function animateValue(el, from, to, dur) {
+  const start = performance.now();
+  (function tick(now) {
+    const t = Math.min((now - start) / dur, 1);
+    el.textContent = lerp(from, to, easeOut(t)).toFixed(2);
+    if (t < 1) requestAnimationFrame(tick);
+  })(performance.now());
+}
+
+let simTime = 0;
+function animateSim() {
+  requestAnimationFrame(animateSim);
+  simTime += 0.016;
+  const speed = 0.06;
+
+  for (let i = 0; i < 3; i++) {
+    simCurrentA[i] += (simTargetA[i] - simCurrentA[i]) * speed;
+    simCurrentB[i] += (simTargetB[i] - simCurrentB[i]) * speed;
+  }
+
+  pointGroupAtTarget(simArrowA.group, simCurrentA);
+  pointGroupAtTarget(simArrowB.group, simCurrentB);
+  updateSimArc(simCurrentA, simCurrentB);
+
+  // Gentle camera sway
+  simCamera.position.x = Math.sin(simTime * 0.3) * 0.5;
+  simCamera.position.y = 2 + Math.sin(simTime * 0.4) * 0.15;
+  simCamera.lookAt(0, 0.8, 0);
+
+  simRenderer.render(simScene, simCamera);
+}
+
+// ====================================================================
+// WORD MATH 3D SCENE
+// ====================================================================
+
+let mathScene, mathCamera, mathRenderer;
+let mathArrows = {}, mathTrailLine, mathResultDot;
+let mathAnimProgress = 0, currentAnalogy = 0;
+
+function initMathScene() {
+  const container = document.getElementById('math-scene-container');
+  mathScene = new THREE.Scene();
+  mathCamera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+  mathCamera.position.set(0, 3, 7);
+  mathCamera.lookAt(0, 1, 0);
+
+  mathRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  mathRenderer.setSize(container.clientWidth, container.clientHeight);
+  mathRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  mathRenderer.setClearColor(0x1a1918, 1);
+  container.insertBefore(mathRenderer.domElement, container.firstChild);
+
+  mathScene.add(new THREE.GridHelper(8, 16, 0x252423, 0x1d1c1b));
+  mathScene.add(new THREE.Mesh(
+    new THREE.SphereGeometry(0.05, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0x444444 })
+  ));
+
+  // Arrows
+  mathArrows.w1 = makeMathArrow(0x7ba68a);      // green: king
+  mathArrows.subtract = makeMathArrow(0xc87070);  // red: man (dashed)
+  mathArrows.add = makeMathArrow(0x6e99c8);       // blue: woman
+  mathArrows.result = makeMathArrow(0xc8b06c);    // gold: queen
+
+  [mathArrows.w1, mathArrows.subtract, mathArrows.add, mathArrows.result].forEach(a => mathScene.add(a.group));
+
+  // Trail line showing the path
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3));
+  mathTrailLine = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({
+    color: 0xc8b06c, transparent: true, opacity: 0.3
+  }));
+  mathScene.add(mathTrailLine);
+
+  // Result dot
+  mathResultDot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xc8b06c, transparent: true, opacity: 0 })
+  );
+  mathScene.add(mathResultDot);
+
+  setAnalogy(0);
+  requestAnimationFrame(animateMath);
+}
+
+function makeMathArrow(color) {
+  const group = new THREE.Group();
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.025, 1, 8),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 })
+  );
+  shaft.geometry.translate(0, 0.5, 0);
+  group.add(shaft);
+  const head = new THREE.Mesh(
+    new THREE.ConeGeometry(0.06, 0.16, 8),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 })
+  );
+  head.geometry.translate(0, 1.08, 0);
+  group.add(head);
+  return { group, shaft, head };
+}
+
+function setArrowOpacity(arrow, op) {
+  arrow.shaft.material.opacity = op;
+  arrow.head.material.opacity = op;
+}
+
+function setAnalogy(idx) {
+  currentAnalogy = idx;
+  const a = analogies[idx];
+  document.getElementById('eq-w1').textContent = a.w1;
+  document.getElementById('eq-w2').textContent = a.w2;
+  document.getElementById('eq-w3').textContent = a.w3;
+  document.getElementById('eq-result').textContent = a.result;
+  document.getElementById('math-decompose').innerHTML = a.decompose;
+  mathAnimProgress = 0;
+  document.querySelectorAll('.analogy-btn').forEach((btn, i) => btn.classList.toggle('active', i === idx));
+}
+
+let mathTime = 0;
+function animateMath() {
+  requestAnimationFrame(animateMath);
+  mathTime += 0.016;
+  mathAnimProgress += 0.006;
+
+  const v = analogyVectors[currentAnalogy];
+  const a = analogies[currentAnalogy];
+  const cycle = mathAnimProgress % 5;
+  let step, t;
+
+  if (cycle < 1.5)      { step = 0; t = Math.min(cycle / 1.0, 1); }
+  else if (cycle < 2.8) { step = 1; t = Math.min((cycle - 1.5) / 0.8, 1); }
+  else if (cycle < 4.2) { step = 2; t = Math.min((cycle - 2.8) / 0.8, 1); }
+  else                   { step = 3; t = 1; }
+
+  const e = easeOut(t);
+  document.getElementById('math-step-num').textContent = Math.min(step + 1, 3);
+  document.getElementById('math-step-desc').textContent = a.steps[Math.min(step, 2)];
+
+  // Step 0: Show w1 arrow (king) from origin
+  const w1Op = step >= 0 ? easeOut(Math.min(t * 2, 1)) : 0;
+  setArrowOpacity(mathArrows.w1, w1Op);
+  pointGroupAtTarget(mathArrows.w1.group, [v.w1.x, v.w1.y, v.w1.z]);
+
+  // Step 1: Show subtract arrow (man) — pulsing to indicate subtraction
+  if (step >= 1) {
+    const subOp = e * (0.4 + Math.sin(mathTime * 4) * 0.2);
+    setArrowOpacity(mathArrows.subtract, subOp);
+    // Show man arrow from origin, with dashed/pulsing effect
+    pointGroupAtTarget(mathArrows.subtract.group, [v.w2.x, v.w2.y, v.w2.z]);
+  } else {
+    setArrowOpacity(mathArrows.subtract, 0);
+  }
+
+  // Step 2: Show add arrow (woman) and result
+  if (step >= 2) {
+    setArrowOpacity(mathArrows.add, e);
+    pointGroupAtTarget(mathArrows.add.group, [v.w3.x, v.w3.y, v.w3.z]);
+
+    setArrowOpacity(mathArrows.result, e);
+    pointGroupAtTarget(mathArrows.result.group, [v.result.x, v.result.y, v.result.z]);
+
+    // Result dot
+    mathResultDot.position.set(v.result.x, v.result.y, v.result.z);
+    const rLen = Math.sqrt(v.result.x**2 + v.result.y**2 + v.result.z**2);
+    mathResultDot.position.normalize().multiplyScalar(rLen);
+    mathResultDot.material.opacity = e * (0.5 + Math.sin(mathTime * 3) * 0.25);
+  } else {
+    setArrowOpacity(mathArrows.add, 0);
+    setArrowOpacity(mathArrows.result, 0);
+    mathResultDot.material.opacity = 0;
+  }
+
+  // Trail path: origin → king tip → (king - man) → (king - man + woman) = result
+  const trailPos = mathTrailLine.geometry.attributes.position.array;
+  // Point 0: origin
+  trailPos[0] = 0; trailPos[1] = 0; trailPos[2] = 0;
+  // Point 1: king tip
+  trailPos[3] = v.w1.x; trailPos[4] = v.w1.y; trailPos[5] = v.w1.z;
+  // Point 2: king - man
+  const mid = { x: v.w1.x - v.w2.x, y: v.w1.y - v.w2.y, z: v.w1.z - v.w2.z };
+  trailPos[6] = mid.x; trailPos[7] = mid.y; trailPos[8] = mid.z;
+  // Point 3: result
+  trailPos[9] = v.result.x; trailPos[10] = v.result.y; trailPos[11] = v.result.z;
+  mathTrailLine.geometry.attributes.position.needsUpdate = true;
+  mathTrailLine.material.opacity = step >= 1 ? 0.2 : 0;
+
+  // Camera orbit
+  mathCamera.position.x = Math.sin(mathTime * 0.15) * 2.5;
+  mathCamera.position.z = 7 + Math.cos(mathTime * 0.15) * 1.5;
+  mathCamera.position.y = 3 + Math.sin(mathTime * 0.2) * 0.3;
+  mathCamera.lookAt(0, 1, 0);
+
+  mathRenderer.render(mathScene, mathCamera);
+}
+
+// ====================================================================
+// CONVERGENCE ANIMATION
+// ====================================================================
+
+let convergeCanvas, convergeCtx;
+let convergeProgress = 0;
+let convergeActive = false;
+
+function initConverge() {
+  const container = document.getElementById('converge-canvas-container');
+  convergeCanvas = document.getElementById('converge-canvas');
+  convergeCanvas.width = container.clientWidth * Math.min(window.devicePixelRatio, 2);
+  convergeCanvas.height = container.clientHeight * Math.min(window.devicePixelRatio, 2);
+  convergeCanvas.style.width = '100%';
+  convergeCanvas.style.height = '100%';
+  convergeCtx = convergeCanvas.getContext('2d');
+  animateConverge();
+}
+
+function animateConverge() {
+  requestAnimationFrame(animateConverge);
+  if (!convergeActive) return;
+
+  convergeProgress = Math.min(convergeProgress + 0.004, 1);
+  const t = easeOut(convergeProgress);
+  const w = convergeCanvas.width;
+  const h = convergeCanvas.height;
+  const cx = w / 2, cy = h / 2;
+
+  convergeCtx.fillStyle = '#1a1918';
+  convergeCtx.fillRect(0, 0, w, h);
+
+  // Target positions
+  // Before: scattered. After: dog+cat close together, car far away
+  const dogStart = { x: cx - w*0.25, y: cy - h*0.15 };
+  const catStart = { x: cx + w*0.2,  y: cy + h*0.2 };
+  const carStart = { x: cx + w*0.05, y: cy - h*0.25 };
+
+  const dogEnd = { x: cx - w*0.03, y: cy - h*0.05 };
+  const catEnd = { x: cx + w*0.03, y: cy + h*0.02 };
+  const carEnd = { x: cx + w*0.25, y: cy + h*0.2 };
+
+  const dog = { x: lerp(dogStart.x, dogEnd.x, t), y: lerp(dogStart.y, dogEnd.y, t) };
+  const cat = { x: lerp(catStart.x, catEnd.x, t), y: lerp(catStart.y, catEnd.y, t) };
+  const car = { x: lerp(carStart.x, carEnd.x, t), y: lerp(carStart.y, carEnd.y, t) };
+
+  // Draw connection line between dog and cat (appears as they converge)
+  if (t > 0.3) {
+    const lineOp = (t - 0.3) / 0.7 * 0.3;
+    convergeCtx.strokeStyle = `rgba(200, 149, 108, ${lineOp})`;
+    convergeCtx.lineWidth = 1;
+    convergeCtx.setLineDash([4, 4]);
+    convergeCtx.beginPath();
+    convergeCtx.moveTo(dog.x, dog.y);
+    convergeCtx.lineTo(cat.x, cat.y);
+    convergeCtx.stroke();
+    convergeCtx.setLineDash([]);
+  }
+
+  // Draw trails
+  const trailSteps = 8;
+  for (let i = 0; i < trailSteps; i++) {
+    const tt = t * (i / trailSteps);
+    const op = 0.06 * (i / trailSteps);
+    const r = 8 + (1 - i/trailSteps) * 4;
+    [[lerp(dogStart.x, dogEnd.x, tt), lerp(dogStart.y, dogEnd.y, tt), '123, 166, 138'],
+     [lerp(catStart.x, catEnd.x, tt), lerp(catStart.y, catEnd.y, tt), '110, 153, 200'],
+     [lerp(carStart.x, carEnd.x, tt), lerp(carStart.y, carEnd.y, tt), '200, 112, 112']
+    ].forEach(([px, py, col]) => {
+      convergeCtx.fillStyle = `rgba(${col}, ${op})`;
+      convergeCtx.beginPath();
+      convergeCtx.arc(px, py, r, 0, Math.PI * 2);
+      convergeCtx.fill();
+    });
+  }
+
+  // Draw dots
+  const radius = 10;
+  [[dog, '#7ba68a', 'dog'], [cat, '#6e99c8', 'cat'], [car, '#c87070', 'car']].forEach(([pos, col, label]) => {
+    // Glow
+    convergeCtx.fillStyle = col + '30';
+    convergeCtx.beginPath();
+    convergeCtx.arc(pos.x, pos.y, radius * 2.5, 0, Math.PI * 2);
+    convergeCtx.fill();
+    // Dot
+    convergeCtx.fillStyle = col;
+    convergeCtx.beginPath();
+    convergeCtx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+    convergeCtx.fill();
+    // Label
+    convergeCtx.font = `${12 * Math.min(window.devicePixelRatio, 2)}px Inter, sans-serif`;
+    convergeCtx.fillStyle = col;
+    convergeCtx.textAlign = 'center';
+    convergeCtx.fillText(label, pos.x, pos.y - radius * 2);
+  });
+
+  // Phase label
+  const phaseEl = document.getElementById('converge-phase');
+  if (t < 0.1) phaseEl.textContent = 'Before Training \u2014 Random Positions';
+  else if (t < 0.9) phaseEl.textContent = 'Training... Words finding their neighbors';
+  else phaseEl.textContent = 'After Training \u2014 dog & cat converged';
+}
+
+// ====================================================================
+// VECTOR BARS
+// ====================================================================
+
+function createBars(container, word) {
+  const data = vectorData[word];
+  const colorClass = word === 'car' ? 'cool' : 'warm';
+  data.forEach((val, i) => {
+    const row = document.createElement('div');
+    row.className = 'bar-row';
+    row.innerHTML = `
+      <span class="bar-name">${vectorProperties[i]}</span>
+      <div class="bar-track">
+        <div class="bar-fill ${colorClass}" data-width="${val * 10}" style="width: 0%"></div>
+      </div>
+      <span class="bar-val">${val}</span>
+    `;
+    container.appendChild(row);
+  });
+}
+
+function animateBars(container) {
+  container.querySelectorAll('.bar-fill').forEach((bar, i) => {
+    setTimeout(() => { bar.style.width = bar.dataset.width + '%'; }, i * 60);
+  });
+}
+
+// ====================================================================
+// SCROLL & NAVIGATION
+// ====================================================================
+
+function setupScrollAnimations() {
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('visible');
+        entry.target.querySelectorAll('.bars-container').forEach(b => animateBars(b));
+      }
+    });
+  }, { threshold: 0.12 });
+  document.querySelectorAll('.fade-in').forEach(el => observer.observe(el));
+
+  // Convergence trigger
+  const convObserver = new IntersectionObserver(entries => {
+    if (entries[0].isIntersecting && !convergeActive) {
+      convergeActive = true;
+      convergeProgress = 0;
+      initConverge();
+    }
+  }, { threshold: 0.3 });
+  convObserver.observe(document.getElementById('converge-canvas-container'));
+}
+
+function setupNav() {
+  const sections = ['hero', 'vectors', 'similarity', 'math', 'learning', 'code'];
+  const links = document.querySelectorAll('.nav-links a');
+
+  window.addEventListener('scroll', () => {
+    const nav = document.getElementById('main-nav');
+    nav.classList.toggle('scrolled', window.scrollY > 80);
+
+    // Active section tracking
+    let current = '';
+    sections.forEach(id => {
+      const el = document.getElementById(id);
+      if (el && el.getBoundingClientRect().top < window.innerHeight * 0.4) current = id;
+    });
+    links.forEach(link => {
+      link.classList.toggle('active', link.getAttribute('href') === '#' + current);
+    });
+  });
+}
+
+// ====================================================================
+// CODE
+// ====================================================================
+
+const codePart1 = `import gensim.downloader as api
+
+# Load the pre-trained model
+# Downloads a 1.6 GB file the first time.
+# Contains 3 million words, each as 300 numbers.
+
+print("Loading model... (This may take a while)")
+model = api.load("word2vec-google-news-300")
+print("Model loaded!")
+
+# ---- Find similar words ----
+# Looks through 3 million words and finds
+# the ones whose 300 numbers are closest.
+
+def find_similar(word):
+    try:
+        similar_words = model.most_similar(word)
+        print(f"\\nWords similar to '{word}':")
+        for w, score in similar_words[:5]:
+            print(f"  {w}: {score:.4f}")
+    except KeyError:
+        print(f"'{word}' not found.")
+
+find_similar("king")
+
+# ---- Check similarity between two words ----
+# Compares their 300 numbers using cosine similarity.
+# 1.0 = identical, 0.0 = unrelated
+
+def check_similarity(word1, word2):
+    try:
+        similarity = model.similarity(word1, word2)
+        print(f"\\nSimilarity: '{word1}' and '{word2}': {similarity:.4f}")
+    except KeyError as e:
+        print(f"Error: {e}")
+
+check_similarity("king", "queen")
+
+# ---- Find the odd one out ----
+# Finds which word is LEAST similar to the others.
+
+def odd_one_out(words):
+    try:
+        odd = model.doesnt_match(words)
+        print(f"\\nOdd one out from {words}: {odd}")
+    except KeyError as e:
+        print(f"Error: {e}")
+
+odd_one_out(["apple", "banana", "grape", "car"])`;
+
+const codePart2 = `import gensim.downloader as api
+
+# Load the model (same model as Part 1)
+print("Loading model... (This may take a while)")
+model = api.load("word2vec-google-news-300")
+print("Model loaded!")
+
+# ---- Word Arithmetic ----
+# model.most_similar(positive=[w1, w2], negative=[w3])
+# Calculates: w1 - w3 + w2
+# Then finds the closest real word.
+
+def word_arithmetic(word1, word2, word3):
+    try:
+        result = model.most_similar(
+            positive=[word1, word2], negative=[word3]
+        )
+        print(f"\\n'{word1}' - '{word3}' + '{word2}' = "
+              f"'{result[0][0]}'")
+    except KeyError as e:
+        print(f"Error: {e}")
+
+word_arithmetic("king", "woman", "man")
+word_arithmetic("Paris", "Germany", "France")
+word_arithmetic("walked", "swim", "walk")
+word_arithmetic("bigger", "small", "big")
+
+# ---- Summary Table ----
+analogies = [
+    ("king",   "woman",  "man",    "queen"),
+    ("Paris",  "Germany","France", "Berlin"),
+    ("walked", "swim",   "walk",   "swam"),
+    ("bigger", "small",  "big",    "smaller"),
+    ("son",    "woman",  "man",    "daughter"),
+    ("Tokyo",  "China",  "Japan",  "Beijing"),
+]
+
+print("\\n" + "=" * 60)
+print("ANALOGY SUMMARY TABLE")
+print("=" * 60)
+
+for w1, w2, w3, expected in analogies:
+    try:
+        result = model.most_similar(
+            positive=[w1, w2], negative=[w3]
+        )
+        got = result[0][0]
+        match = "Yes" if got.lower() == expected.lower() else "No"
+        equation = f"{w1} - {w3} + {w2}"
+        print(f"  {equation:<30} {expected:<10} {got:<10} {match}")
+    except KeyError as e:
+        print(f"  Error: {e}")
+
+print("\\nEXPERIMENT 1 COMPLETE")`;
+
+// ====================================================================
+// INIT
+// ====================================================================
+
+document.addEventListener('DOMContentLoaded', () => {
+  // Hero
+  initHeroScene();
+  animateHero();
+
+  // Vector bars
+  document.querySelectorAll('.bars-container').forEach(c => createBars(c, c.dataset.word));
+
+  setupScrollAnimations();
+  setupNav();
+
+  // Lazy-init 3D scenes
+  let simInit = false, mathInit = false;
+
+  new IntersectionObserver(e => {
+    if (e[0].isIntersecting && !simInit) { simInit = true; initSimScene(); }
+  }, { threshold: 0.05 }).observe(document.getElementById('similarity-scene-container'));
+
+  new IntersectionObserver(e => {
+    if (e[0].isIntersecting && !mathInit) { mathInit = true; initMathScene(); }
+  }, { threshold: 0.05 }).observe(document.getElementById('math-scene-container'));
+
+  // Pair buttons
+  document.getElementById('pair-buttons').addEventListener('click', e => {
+    const btn = e.target.closest('.pair-btn');
+    if (btn) updateSimPair(parseInt(btn.dataset.pair));
+  });
+
+  // Analogy buttons
+  document.getElementById('analogy-buttons').addEventListener('click', e => {
+    const btn = e.target.closest('.analogy-btn');
+    if (btn) setAnalogy(parseInt(btn.dataset.idx));
+  });
+
+  // Code tabs
+  document.querySelector('.code-tabs').addEventListener('click', e => {
+    const tab = e.target.closest('.code-tab');
+    if (!tab) return;
+    const idx = tab.dataset.tab;
+    document.querySelectorAll('.code-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === idx));
+    document.querySelectorAll('.code-panel').forEach((p, i) => p.classList.toggle('active', String(i) === idx));
+  });
+
+  // Code highlighting
+  document.getElementById('code-part1').innerHTML = highlightPython(codePart1);
+  document.getElementById('code-part2').innerHTML = highlightPython(codePart2);
+
+  // Resize
+  window.addEventListener('resize', () => {
+    heroCamera.aspect = window.innerWidth / window.innerHeight;
+    heroCamera.updateProjectionMatrix();
+    heroRenderer.setSize(window.innerWidth, window.innerHeight);
+
+    if (simInit) {
+      const c = document.getElementById('similarity-scene-container');
+      simCamera.aspect = c.clientWidth / c.clientHeight;
+      simCamera.updateProjectionMatrix();
+      simRenderer.setSize(c.clientWidth, c.clientHeight);
+    }
+    if (mathInit) {
+      const c = document.getElementById('math-scene-container');
+      mathCamera.aspect = c.clientWidth / c.clientHeight;
+      mathCamera.updateProjectionMatrix();
+      mathRenderer.setSize(c.clientWidth, c.clientHeight);
+    }
+    if (convergeCanvas) {
+      const c = document.getElementById('converge-canvas-container');
+      convergeCanvas.width = c.clientWidth * Math.min(window.devicePixelRatio, 2);
+      convergeCanvas.height = c.clientHeight * Math.min(window.devicePixelRatio, 2);
+    }
+  });
+});
+</script>
+
+</body>
+</html>
